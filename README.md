@@ -1,26 +1,43 @@
-# Pinch Analysis — CO₂-to-Methanol Plant
+# Pinch Analysis Tool
 
-A pinch analysis of the heat-exchanger network for an industrial
-CO₂-to-methanol plant (CO₂ captured from cement flue gas + green H₂ from PEM
-electrolysis, ≈213,000 t/yr MeOH). The script implements the standard
-shifted-temperature algorithm at ΔT_min = 10 °C and compares the
-thermodynamic minimum utility targets against the current heat-exchanger
-network (HEN) designed in Aspen Plus.
+A pinch-analysis script for heat-exchanger network design and diagnosis.
+Give it lists of hot and cold streams (each with supply temperature, target
+temperature, and duty), pick a ΔT_min, and get the pinch temperature, the
+minimum hot and cold utility targets, composite curves, the grand composite
+curve, and a comparison of the current heat-exchanger network against the
+thermodynamic targets.
 
-The work was developed as part of the EURECHA 2026 Process Design Contest
-entry; this repository extracts the standalone pinch step.
+The implementation is the standard shifted-temperature problem-table /
+cascade algorithm (Linnhoff & Hindmarsh, 1983).
 
-## What the script does
+## Inputs / outputs
 
-- Builds the shifted-temperature intervals from 10 hot streams and 8 cold
-  streams (all defined inline as `(name, T_supply, T_target, Q)` tuples
-  derived from the converged Aspen Plus flowsheet).
-- Runs the heat cascade to find the **minimum hot utility** `Q_H,min`,
-  **minimum cold utility** `Q_C,min`, and the **pinch temperature**.
-- Builds the **hot and cold composite curves** and the **grand composite
-  curve** for visual diagnosis.
-- Compares the thermodynamic targets to the **current HEN** (process-process
-  recovery + actual utility duties on each unit) and reports the gap.
+| | |
+|---|---|
+| **In** | A `hot_streams` list and a `cold_streams` list, each containing tuples of `(name, T_supply, T_target, Q)` in °C, °C, MW. The current HEN (process-process recovery + utility duties on each unit) supplied separately for the current-vs-target comparison. ΔT_min in °C. |
+| **Out (console)** | Pinch temperature (hot / cold sides); minimum hot utility `Q_H,min`; minimum cold utility `Q_C,min`; the current HEN's hot and cold utility duties; process-process recovery; excess utility on each side; percentage of the achievable thermodynamic recovery that the current design already captures. |
+| **Out (figures)** | `figures/composite_curves.{pdf,png}` — hot and cold composite curves with ΔT_min envelope; `figures/grand_composite.{pdf,png}` — net heat flow vs shifted temperature, pinch marked; `figures/hen_vs_targets.{pdf,png}` — current design vs pinch targets, hot/cold side. |
+
+To analyse a different flowsheet, just edit the `hot_streams` and
+`cold_streams` lists at the top of the script.
+
+## How the script works
+
+1. Builds the shifted-temperature intervals: hot stream supply/target shifted
+   by `-ΔT_min/2`, cold by `+ΔT_min/2`.
+2. Sums the CP (heat-capacity flow rate, MW/°C) of all streams active in each
+   interval; the net heat surplus per interval is `(ΣCP_hot − ΣCP_cold) · ΔT`.
+3. Runs the cumulative heat cascade and pushes its most-negative value to
+   zero — that offset is the minimum hot utility. The end of the cascade is
+   the minimum cold utility. The pinch is the interval boundary where the
+   feasible cascade reaches zero.
+4. Builds composite curves by summing CP per interval and integrating.
+5. Compares the targets to the actual HEN (supplied as separate constants).
+
+Segments with a phase change are handled as single segments with an
+effective `CP = Q / |ΔT|` (the implementation uses `CP = Q / 0.1` for purely
+isothermal segments, giving them effectively unlimited CP for the cascade —
+verify this if you bring tightly isothermal streams of your own).
 
 ## How to run
 
@@ -34,44 +51,30 @@ On Windows, set `PYTHONIOENCODING=utf-8` first (PowerShell:
 script prints `ΔT`, `CO₂`, and other Unicode characters which the default
 `cp1252` console encoding cannot handle.
 
-The script prints a console summary (pinch temperature, Q_H,min, Q_C,min,
-current utilities, process-process recovery, excess utility, thermodynamic
-recovery captured as a percentage) and writes three plots to `figures/`:
+## Demo case (what ships with this repo)
 
-- `composite_curves.{pdf,png}` — hot vs cold composite curves with ΔT_min envelope
-- `grand_composite.{pdf,png}` — net heat flow vs shifted temperature, pinch marked
-- `hen_vs_targets.{pdf,png}` — current design vs pinch targets, hot/cold side
+The bundled stream table comes from an Aspen Plus V14 simulation of a
+CO₂-to-methanol flowsheet (MEA capture + synthesis loop with recycle +
+distillation + integrated heat exchangers). 10 hot streams and 8 cold
+streams are inlined:
 
-## Streams and data
-
-All stream definitions are inline in `pinch_analysis.py`:
-
-- **Hot streams (10):** reactor effluent across EX1/EX3/B14, lean-MEA across
+- **Hot streams:** reactor effluent across EX1/EX3/B14, lean-MEA across
   EX2/EX4, CO₂-wet vapour from the stripper overhead (EX5), column bottoms
   (EX6), reactor exotherm (isothermal at 230 °C), distillation condenser
   (isothermal at 31.3 °C), CO₂ dryer trim.
-- **Cold streams (8):** reactor feed across EX1 + HEAT1, rich-MEA across
+- **Cold streams:** reactor feed across EX1 + HEAT1 trim, rich-MEA across
   EX2/EX3/HEAT2, CO₂ reheat (EX6 cold side), stripper reboiler (≈125 °C),
   column reboiler (≈106 °C).
-- **Process-process recovery in the current design:** ≈66.5 MW across the six
-  cross-exchangers (EX1+EX2+EX3+EX5+EX6).
+- **Current HEN process–process recovery:** 66.5 MW across six cross-exchangers.
 
-The duties come from the converged Aspen Plus V14 simulation of the EURECHA
-flowsheet; the corresponding stream temperatures, flowrates, and heat-capacity
-flowrates were used to build the `(T_in, T_out, Q)` segment list. Segments
-with a phase change are kept as single segments with an effective CP =
-Q / |ΔT|.
-
-## Numbers the script reports (current dataset)
-
-For the inlined stream table at ΔT_min = 10 °C the script computes:
+Running with ΔT_min = 10 °C produces:
 
 | | Value |
 |---|---|
 | Pinch temperature (hot / cold) | 62.9 / 52.9 °C |
 | Minimum hot utility `Q_H,min` | 50.0 MW |
 | Minimum cold utility `Q_C,min` | 36.6 MW |
-| Current hot utility (incl. HEAT2) | 90.8 MW |
+| Current hot utility (incl. trim heater) | 90.8 MW |
 | Current cold utility | 64.2 MW |
 | Current process–process recovery | 66.5 MW |
 | Current `Q_H` / `Q_H,min` | 181.5 % |
@@ -86,22 +89,23 @@ flowsheet.
 ## Limitations / scope
 
 - **No utility cascade** — only the pinch targets and the current vs target
-  comparison are computed. Steam-level / hot-oil selection is not modelled.
+  comparison are computed. Steam-level selection / utility temperature
+  intervals are not modelled.
 - **No HEN synthesis** — the script does not propose a new exchanger network
   topology; it only quantifies the thermodynamic headroom.
-- **Stream data is frozen to one Aspen base case** — re-running for a
-  different operating point requires re-deriving the stream table.
-- ΔT_min = 10 °C is the only case shown; sensitivity to ΔT_min is not in
-  this script.
+- **Single ΔT_min case at a time** — sensitivity to ΔT_min is not built in;
+  rerun the script with a different value if needed.
+- **Phase-change segments** are lumped as single intervals with an effective
+  CP. For tightly isothermal streams this needs review.
 
 ## Attribution
 
-- **Method:** Linnhoff & Hindmarsh problem-table / cascade algorithm
-  (`Chemical Engineering Science` 1983) and the standard pinch-analysis
-  textbook treatment (Smith, R., *Chemical Process Design and Integration*,
-  2nd ed., Wiley, 2016).
-- **Stream data:** derived from Aspen Plus V14 simulation of the EURECHA
-  CO₂-to-methanol flowsheet (capture + synthesis loop + distillation).
+- **Method:** Linnhoff, B. & Hindmarsh, E. (1983). *The pinch design method
+  for heat exchanger networks.* Chemical Engineering Science 38, 745–763.
+  General treatment per Smith, R., *Chemical Process Design and Integration*,
+  2nd ed., Wiley, 2016.
+- **Demo data:** stream table derived from an Aspen Plus V14 simulation of a
+  CO₂-to-methanol process (capture + synthesis loop + distillation).
 
 ## License
 
